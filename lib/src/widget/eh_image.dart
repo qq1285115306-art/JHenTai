@@ -176,7 +176,7 @@ class _EHImageState extends State<EHImage> {
     Widget child = advancedSetting.inNoImageMode.isTrue
         ? const SizedBox()
         : widget.galleryImage.path == null
-            ? buildNetworkImage(context)
+            ? (widget.galleryImage.url.isEmpty ? const SizedBox() : buildNetworkImage(context))
             : buildFileImage(context);
 
     if (widget.heroTag != null && styleSetting.isInMobileLayout) {

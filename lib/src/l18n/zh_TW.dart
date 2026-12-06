@@ -649,6 +649,8 @@ class zh_TW {
       'localGalleryHelpInfo': '載入那些不是由JHenTai下載的畫廊(當做本機閱覽器)。在下載設定-額外的畫廊掃描路徑中設定，之後重新整理即可',
       'localGalleryHelpInfo4iOSAndMacOS': '載入那些不是由JHenTai下載的畫廊(當做本機閱覽器)。將你的畫廊放在預設下載路徑下，之後重新整理即可',
       'deleteLocalGalleryHint': '刪除您的本機文件',
+      'unreadableArchive': '無法讀取該壓縮檔',
+      'emptyArchive': '該壓縮檔內沒有圖片',
       'priority': '優先度',
       'highest': '最高',
       'default': '預設',

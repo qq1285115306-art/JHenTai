@@ -649,6 +649,8 @@ class ko_KR {
       'localGalleryHelpInfo': 'JHenTai에서 다운로드하지 않은 갤러리를 불러옵니다. 다운로드 설정 → 추가 갤러리 스캔 경로를 추가하고 새로고침하세요.',
       'localGalleryHelpInfo4iOSAndMacOS': 'Load galleries which is not downloaded by JHenTai. Put your galleries in default download path and then refresh',
       'deleteLocalGalleryHint': '사용자의 로컬 파일을 삭제합니다.',
+      'unreadableArchive': '압축 파일을 읽을 수 없습니다',
+      'emptyArchive': '압축 파일에 이미지가 없습니다',
       'priority': '우선순위',
       'highest': '높음',
       'default': '기본값',

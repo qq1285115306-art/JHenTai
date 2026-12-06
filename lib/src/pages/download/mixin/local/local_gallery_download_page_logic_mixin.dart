@@ -6,8 +6,11 @@ import 'package:jhentai/src/extension/string_extension.dart';
 import 'package:path/path.dart';
 
 import '../../../../config/ui_config.dart';
+import '../../../../model/read_page_info.dart';
 import '../../../../routes/routes.dart';
+import '../../../../service/local_archive/local_archive_gallery.dart';
 import '../../../../service/local_gallery_service.dart';
+import '../../../../service/log.dart';
 import '../../../../service/storage_service.dart';
 import '../../../../setting/read_setting.dart';
 import '../../../../utils/process_util.dart';
@@ -28,9 +31,13 @@ mixin LocalGalleryDownloadPageLogicMixin on GetxController {
   bool get isAtRootPath => currentPath == LocalGalleryService.rootPath;
 
   int computeItemCount() {
-    return isAtRootPath
-        ? localGalleryService.rootDirectories.length
-        : (localGalleryService.path2GalleryDir[currentPath]?.length ?? 0) + (localGalleryService.path2SubDir[currentPath]?.length ?? 0) + 1;
+    if (isAtRootPath) {
+      return localGalleryService.rootDirectories.length;
+    }
+    return (localGalleryService.path2GalleryDir[currentPath]?.length ?? 0) +
+        (localGalleryService.path2ArchiveFile[currentPath]?.length ?? 0) +
+        (localGalleryService.path2SubDir[currentPath]?.length ?? 0) +
+        1;
   }
 
   int computeCurrentDirectoryCount() {
@@ -56,8 +63,36 @@ mixin LocalGalleryDownloadPageLogicMixin on GetxController {
     }
   }
 
+  Future<void> handleRemoveArchive(LocalArchiveGallery archive) async {
+    bool? result = await Get.dialog(EHDialog(title: 'deleteLocalGalleryHint'.tr + '?'));
+    if (result == true) {
+      localGalleryService.deleteArchive(archive, currentPath);
+    }
+  }
+
   Future<void> doRemoveItem(LocalGallery gallery) async {
     update([bodyId]);
+  }
+
+  /// Opens a `.zip` / `.cbz` archive. Pages are extracted into the archive
+  /// cache first, so this can throw when the archive is corrupt; the caller
+  /// reports the error to the user.
+  Future<void> goToArchiveReadPage(LocalArchiveGallery archive) async {
+    ReadPageInfo readPageInfo;
+    try {
+      readPageInfo = await buildLocalArchiveReadPageInfo(archive);
+    } on Object catch (e, s) {
+      log.error('Open local archive failed: ${archive.path}', e, s);
+      toast('${'unreadableArchive'.tr}\n${archive.title}', isShort: false);
+      return;
+    }
+
+    if (readPageInfo.pageCount == 0) {
+      toast('${'emptyArchive'.tr}\n${archive.title}');
+      return;
+    }
+
+    route.toRoute(Routes.read, arguments: readPageInfo);
   }
 
   void pushRoute(String dirName) {

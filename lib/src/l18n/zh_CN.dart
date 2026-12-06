@@ -649,6 +649,8 @@ class zh_CN {
       'localGalleryHelpInfo': '加载那些不是由JHenTai下载的画廊(当做本地阅览器)。在下载设置-额外的画廊扫描路径中配置，之后刷新即可',
       'localGalleryHelpInfo4iOSAndMacOS': '加载那些不是由JHenTai下载的画廊(当做本地阅览器)。将你的画廊放在默认下载路径下，之后刷新即可',
       'deleteLocalGalleryHint': '删除您的本地文件',
+      'unreadableArchive': '无法读取该压缩包',
+      'emptyArchive': '该压缩包内没有图片',
       'priority': '优先级',
       'highest': '最高',
       'default': '默认',

@@ -15,6 +15,8 @@ import 'path_service.dart';
 import 'log.dart';
 import '../widget/loading_state_indicator.dart';
 import 'archive_download_service.dart';
+import 'local_archive/local_archive_gallery.dart';
+import 'local_archive/local_archive_service.dart';
 
 /// Load galleries in download directory but is not downloaded by JHenTai
 LocalGalleryService localGalleryService = LocalGalleryService();
@@ -27,6 +29,10 @@ class LocalGalleryService extends GetxController with GridBasePageServiceMixin, 
   List<LocalGallery> allGalleries = [];
   Map<String, List<LocalGallery>> path2GalleryDir = {};
   Map<String, List<String>> path2SubDir = {};
+
+  /// Comic archives (`.zip` / `.cbz`) found next to gallery directories.
+  List<LocalArchiveGallery> allArchives = [];
+  Map<String, List<LocalArchiveGallery>> path2ArchiveFile = {};
 
   Map<int, LocalGallery> gid2EHViewerGallery = {};
 
@@ -53,12 +59,14 @@ class LocalGalleryService extends GetxController with GridBasePageServiceMixin, 
     allGalleries.clear();
     path2GalleryDir.clear();
     path2SubDir.clear();
+    allArchives.clear();
+    path2ArchiveFile.clear();
     update([galleryCountChangedId]);
 
     DateTime start = DateTime.now();
     return _loadGalleriesFromDisk().whenComplete(() {
       log.info(
-        'Refresh local galleries, preCount:$preCount, newCount: ${allGalleries.length}, timeCost: ${DateTime.now().difference(start).inMilliseconds}ms',
+        'Refresh local galleries, preCount:$preCount, newCount: ${allGalleries.length}, archiveCount: ${allArchives.length}, timeCost: ${DateTime.now().difference(start).inMilliseconds}ms',
       );
       loadingState = LoadingState.success;
       update([galleryCountChangedId]);
@@ -118,7 +126,69 @@ class LocalGalleryService extends GetxController with GridBasePageServiceMixin, 
       for (List<LocalGallery> dirs in path2GalleryDir.values) {
         dirs.sort((a, b) => FileUtil.naturalCompare(a.title, b.title));
       }
+      allArchives.sort((a, b) => FileUtil.naturalCompare(a.title, b.title));
+      for (List<LocalArchiveGallery> archives in path2ArchiveFile.values) {
+        archives.sort((a, b) => FileUtil.naturalCompare(a.title, b.title));
+      }
+
+      /// Covers are extracted asynchronously so scanning never blocks on
+      /// decompression. The grid registers its cache eagerly (file exists
+      /// check only) and the cover widget fills in once extraction lands.
+      _prepareArchiveCovers();
     });
+  }
+
+  /// Extracts archive covers / page lists in the background.
+  Future<void> _prepareArchiveCovers() async {
+    final List<LocalArchiveGallery> archives = List<LocalArchiveGallery>.from(allArchives);
+    if (archives.isEmpty) {
+      /// No archives left: drop any extraction cache from previously scanned
+      /// archives so deleted `.zip` / `.cbz` files do not leak disk space.
+      await localArchiveService.pruneCache(const {});
+      return;
+    }
+
+    final Set<String> validKeys = archives.map((archive) => archive.cacheKey).toSet();
+    await localArchiveService.pruneCache(validKeys);
+
+    for (final LocalArchiveGallery archive in archives) {
+      try {
+        final GalleryImage? cover = await localArchiveService.extractCover(archive);
+        if (cover == null) {
+          archive.error = 'emptyArchive';
+          continue;
+        }
+        archive.cover = cover;
+      } on Object catch (e, s) {
+        archive.error = e.toString();
+        log.error('Parse local archive failed: ${archive.path}', e, s);
+      }
+
+      if (isClosed) {
+        return;
+      }
+
+      /// Repaint incrementally so covers appear as they are extracted instead
+      /// of waiting for the whole (potentially huge) scan to finish.
+      update([galleryCountChangedId]);
+    }
+  }
+
+  /// Removes an archive from the in-memory lists and deletes its file.
+  void deleteArchive(LocalArchiveGallery archive, String parentPath) {
+    log.info('Delete local archive: ${archive.title}');
+
+    File(archive.path).delete().catchError((e) {
+      log.error('Delete local archive error!', e);
+      log.uploadError(e);
+    });
+
+    localArchiveService.deleteCache(archive);
+
+    allArchives.removeWhere((a) => a.path == archive.path);
+    path2ArchiveFile[parentPath]?.removeWhere((a) => a.path == archive.path);
+
+    update([galleryCountChangedId]);
   }
 
   Future<LocalGalleryParseResult> _parseDirectory(Directory directory, bool isRootDir) {
@@ -157,6 +227,7 @@ class LocalGalleryService extends GetxController with GridBasePageServiceMixin, 
       if (success) {
         List<Future> subFutures = [];
         List<File> images = [];
+        List<File> archives = [];
         String parentPath = isRootDir ? rootPath : directory.parent.path;
 
         directory.list().listen(
@@ -164,10 +235,13 @@ class LocalGalleryService extends GetxController with GridBasePageServiceMixin, 
             if (entity is File && FileUtil.isImageExtension(entity.path) && result.isLegalGalleryDir == false) {
               result.isLegalGalleryDir = true;
               images.add(entity);
+            } else if (entity is File && LocalArchiveGallery.isArchivePath(entity.path)) {
+              result.hasArchive = true;
+              archives.add(entity);
             } else if (entity is Directory) {
               subFutures.add(
                 _parseDirectory(entity, false).then((subResult) {
-                  if (subResult.isLegalGalleryDir || subResult.isLegalNestedGalleryDir) {
+                  if (subResult.isLegalGalleryDir || subResult.isLegalNestedGalleryDir || subResult.hasArchive) {
                     result.isLegalNestedGalleryDir = true;
                     (path2SubDir[parentPath] ??= []).addIfNotExists(directory.path);
                     path2SubDir[parentPath]!.sort((a, b) => FileUtil.naturalCompare(basenameWithoutExtension(a), basenameWithoutExtension(b)));
@@ -180,6 +254,10 @@ class LocalGalleryService extends GetxController with GridBasePageServiceMixin, 
             if (result.isLegalGalleryDir) {
               images.sort(FileUtil.naturalCompareFile);
               _initGalleryInfoInMemory(directory, images[0], parentPath);
+            }
+
+            for (final File archive in archives) {
+              _initArchiveInfoInMemory(archive, parentPath);
             }
 
             Future.wait(subFutures).then((_) {
@@ -214,6 +292,21 @@ class LocalGalleryService extends GetxController with GridBasePageServiceMixin, 
     allGalleries.add(gallery);
     (path2GalleryDir[parentPath] ??= []).add(gallery);
   }
+
+  void _initArchiveInfoInMemory(File archiveFile, String parentPath) {
+    final LocalArchiveGallery archive = LocalArchiveGallery(
+      title: basenameWithoutExtension(archiveFile.path),
+      path: archiveFile.path,
+      cover: GalleryImage(
+        url: '',
+        path: null,
+        downloadStatus: DownloadStatus.downloaded,
+      ),
+    );
+
+    allArchives.add(archive);
+    (path2ArchiveFile[parentPath] ??= []).add(archive);
+  }
 }
 
 class LocalGallery {
@@ -230,4 +323,7 @@ class LocalGalleryParseResult {
 
   /// has subDirectory that has images
   bool isLegalNestedGalleryDir = false;
+
+  /// has a comic archive (.zip / .cbz) directly inside
+  bool hasArchive = false;
 }

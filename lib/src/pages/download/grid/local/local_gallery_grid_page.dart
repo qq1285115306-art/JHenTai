@@ -1,9 +1,13 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_draggable_gridview/flutter_draggable_gridview.dart';
 import 'package:get/get.dart';
+import 'package:jhentai/src/config/ui_config.dart';
 import 'package:jhentai/src/mixin/scroll_to_top_page_mixin.dart';
+import 'package:jhentai/src/model/gallery_image.dart';
 import 'package:jhentai/src/pages/download/download_base_page.dart';
+import 'package:jhentai/src/service/local_archive/local_archive_gallery.dart';
 import 'package:jhentai/src/service/local_gallery_service.dart';
+import 'package:jhentai/src/widget/eh_context_menu.dart';
 import 'package:path/path.dart';
 
 import '../../../../utils/toast_util.dart';
@@ -72,7 +76,44 @@ class LocalGalleryGridPage extends StatelessWidget with Scroll2TopPageMixin, Gri
             DraggableGridItem(child: ReturnWidget(onTap: logic.backRoute)),
             ...?localGalleryService.path2SubDir[logic.currentPath]?.map((subDir) => DraggableGridItem(child: groupBuilder(context, subDir, false))),
             ...state.currentGalleryObjects.map((gallery) => DraggableGridItem(child: galleryBuilder(context, gallery, false))),
+            ...?localGalleryService.path2ArchiveFile[logic.currentPath]?.map((archive) => DraggableGridItem(child: archiveBuilder(context, archive))),
           ];
+  }
+
+  /// Grid card for a `.zip` / `.cbz` archive.
+  Widget archiveBuilder(BuildContext context, LocalArchiveGallery archive) {
+    final GalleryImage cover = archive.cover;
+
+    return GridGallery(
+      title: archive.title,
+      widget: cover.path == null
+          ? Container(
+              decoration: BoxDecoration(color: UIConfig.downloadPageGridViewGroupBackGroundColor(context), borderRadius: BorderRadius.circular(12)),
+              child: const Center(child: Icon(Icons.archive, size: 40)),
+            )
+          : buildGalleryImage(cover),
+      parseFromBot: false,
+      isOriginal: false,
+      onTapWidget: () => logic.goToArchiveReadPage(archive),
+      onTapTitle: () => logic.goToArchiveReadPage(archive),
+      onLongPress: (position) => showArchiveContextMenu(context, archive, position: position),
+      onSecondTap: (position) => showArchiveContextMenu(context, archive, position: position),
+      onTertiaryTap: () => logic.goToArchiveReadPage(archive),
+    );
+  }
+
+  void showArchiveContextMenu(BuildContext context, LocalArchiveGallery archive, {Offset? position}) {
+    showEHContextMenu(
+      context,
+      position: position,
+      actions: [
+        EHContextMenuAction(
+          text: 'delete'.tr,
+          color: UIConfig.alertColor(context),
+          onTap: () => logic.handleRemoveArchive(archive),
+        ),
+      ],
+    );
   }
 
   @override

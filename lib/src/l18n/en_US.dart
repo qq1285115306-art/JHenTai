@@ -649,6 +649,8 @@ class en_US {
       'localGalleryHelpInfo': 'Load galleries which is not downloaded by JHenTai. Add config in Download Setting -> Extra Gallery Scan Path and then refresh.',
       'localGalleryHelpInfo4iOSAndMacOS': 'Load galleries which is not downloaded by JHenTai. Put your galleries in default download path and then refresh',
       'deleteLocalGalleryHint': 'Delete your local files',
+      'unreadableArchive': 'Cannot read this archive',
+      'emptyArchive': 'This archive has no images',
       'priority': 'Priority',
       'highest': 'Highest',
       'default': 'Default',

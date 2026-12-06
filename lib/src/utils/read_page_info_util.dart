@@ -7,6 +7,8 @@ import '../model/read_page_info.dart';
 import '../service/archive_download_service.dart';
 import '../service/gallery_download/gallery_download_service.dart';
 import '../service/local_config_service.dart';
+import '../service/local_archive/local_archive_gallery.dart';
+import '../service/local_archive/local_archive_service.dart';
 import '../service/local_gallery_service.dart';
 import '../service/read_progress_service.dart';
 import '../service/super_resolution_service.dart';
@@ -82,6 +84,33 @@ Future<ReadPageInfo> buildLocalGalleryReadPageInfo(LocalGallery gallery, {int? i
   );
 }
 
+/// Builds a read page for a `.zip` / `.cbz` archive.
+///
+/// Pages are extracted into the archive cache first, then presented exactly
+/// like a local gallery so every existing read layout, progress recording and
+/// context menu keeps working unchanged.
+Future<ReadPageInfo> buildLocalArchiveReadPageInfo(LocalArchiveGallery archive, {int? initialIndex}) async {
+  final String storageKey = 'archive:${archive.path}';
+
+  if (initialIndex == null) {
+    String? string = await localConfigService.read(configKey: ConfigEnum.readIndexRecord, subConfigKey: storageKey);
+    initialIndex = string == null ? 0 : (int.tryParse(string) ?? 0);
+  }
+
+  List<GalleryImage> images = await localArchiveService.extractPages(archive);
+
+  return ReadPageInfo(
+    mode: ReadMode.local,
+    galleryTitle: archive.title,
+    initialIndex: initialIndex,
+    pageCount: images.length,
+    readProgressRecordStorageKey: storageKey,
+    images: images,
+    useSuperResolution: false,
+    adjacentGalleryFinder: (bool next) => findAdjacentLocalGallery(archive.path, next),
+  );
+}
+
 /// Galleries are ordered as they are displayed in download page: group by group, and continue with the adjacent group at
 /// the first or last gallery of a group.
 AdjacentGallery? findAdjacentDownloadedGallery(int gid, bool next) {
@@ -132,10 +161,57 @@ AdjacentGallery? findAdjacentArchive(int gid, bool next) {
   );
 }
 
-/// Galleries are ordered as they are displayed in download page: sub directories first, then galleries in the directory itself.
+/// Galleries are ordered as they are displayed in download page: sub directories first, then galleries in the directory themselves.
+///
+/// Directory galleries and `.zip` / `.cbz` archives share this ordering so that
+/// turning past the last page of one continues into the next item in the same
+/// folder, regardless of which kind it is.
 AdjacentGallery? findAdjacentLocalGallery(String galleryPath, bool next) {
-  List<LocalGallery> galleries = [];
-  Set<String> visitedDirectories = {};
+  final _LocalEntryList entries = _collectLocalEntries();
+
+  final int index = entries.paths.indexOf(galleryPath);
+  if (index == -1) {
+    return null;
+  }
+
+  final int adjacentIndex = next ? index + 1 : index - 1;
+  if (adjacentIndex < 0 || adjacentIndex >= entries.entries.length) {
+    return null;
+  }
+
+  final _LocalEntry adjacent = entries.entries[adjacentIndex];
+  return AdjacentGallery(
+    title: adjacent.title,
+    loadReadPageInfo: () async {
+      final ReadPageInfo readPageInfo = adjacent.isArchive
+          ? await buildLocalArchiveReadPageInfo(adjacent.archive!, initialIndex: 0)
+          : await buildLocalGalleryReadPageInfo(adjacent.gallery!, initialIndex: 0);
+      return readPageInfo.pageCount == 0 ? null : readPageInfo;
+    },
+  );
+}
+
+class _LocalEntry {
+  final String title;
+  final String path;
+  final LocalGallery? gallery;
+  final LocalArchiveGallery? archive;
+
+  const _LocalEntry({required this.title, required this.path, this.gallery, this.archive});
+
+  bool get isArchive => archive != null;
+}
+
+class _LocalEntryList {
+  final List<_LocalEntry> entries = [];
+  final List<String> paths = [];
+}
+
+/// Flattens the scanned tree in display order: sub directories first, then the
+/// items directly inside the directory.
+_LocalEntryList _collectLocalEntries() {
+  final _LocalEntryList result = _LocalEntryList();
+  final Set<String> visitedDirectories = {};
 
   void visit(String directory) {
     if (!visitedDirectories.add(directory)) {
@@ -144,23 +220,18 @@ AdjacentGallery? findAdjacentLocalGallery(String galleryPath, bool next) {
     for (String subDirectory in localGalleryService.path2SubDir[directory] ?? const <String>[]) {
       visit(subDirectory);
     }
-    galleries.addAll(localGalleryService.path2GalleryDir[directory] ?? const <LocalGallery>[]);
+    for (LocalGallery gallery in localGalleryService.path2GalleryDir[directory] ?? const <LocalGallery>[]) {
+      result.entries.add(_LocalEntry(title: gallery.title, path: gallery.path, gallery: gallery));
+      result.paths.add(gallery.path);
+    }
+    for (LocalArchiveGallery archive in localGalleryService.path2ArchiveFile[directory] ?? const <LocalArchiveGallery>[]) {
+      result.entries.add(_LocalEntry(title: archive.title, path: archive.path, archive: archive));
+      result.paths.add(archive.path);
+    }
   }
 
   visit(LocalGalleryService.rootPath);
-
-  LocalGallery? adjacent = _findAdjacent(galleries, (gallery) => gallery.path == galleryPath, next);
-  if (adjacent == null) {
-    return null;
-  }
-
-  return AdjacentGallery(
-    title: adjacent.title,
-    loadReadPageInfo: () async {
-      ReadPageInfo readPageInfo = await buildLocalGalleryReadPageInfo(adjacent, initialIndex: 0);
-      return readPageInfo.pageCount == 0 ? null : readPageInfo;
-    },
-  );
+  return result;
 }
 
 T? _findAdjacent<T>(List<T> items, bool Function(T) isCurrent, bool next) {

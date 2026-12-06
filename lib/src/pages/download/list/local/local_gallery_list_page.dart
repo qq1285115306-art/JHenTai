@@ -1,7 +1,10 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_slidable/flutter_slidable.dart';
 import 'package:get/get.dart';
+import 'package:jhentai/src/model/gallery_image.dart';
+import 'package:jhentai/src/service/local_archive/local_archive_gallery.dart';
 import 'package:jhentai/src/service/local_gallery_service.dart';
+import 'package:jhentai/src/widget/eh_context_menu.dart';
 import 'package:jhentai/src/widget/fade_slide_widget.dart';
 import 'package:jhentai/src/widget/loading_state_indicator.dart';
 import 'package:path/path.dart' as p;
@@ -110,7 +113,15 @@ class LocalGalleryListPage extends StatelessWidget with Scroll2TopPageMixin {
                     return childDirectoryItemBuilder(context, index);
                   }
 
-                  return galleryItemBuilder(context, index - logic.computeCurrentDirectoryCount());
+                  index -= logic.computeCurrentDirectoryCount();
+
+                  if (index < (localGalleryService.path2GalleryDir[state.currentPath]?.length ?? 0)) {
+                    return galleryItemBuilder(context, index);
+                  }
+
+                  index -= (localGalleryService.path2GalleryDir[state.currentPath]?.length ?? 0);
+
+                  return archiveItemBuilder(context, index);
                 },
               ),
             ),
@@ -200,6 +211,83 @@ class LocalGalleryListPage extends StatelessWidget with Scroll2TopPageMixin {
         ),
       ),
     );
+  }
+
+  /// Row for a `.zip` / `.cbz` archive, with an archive badge so it is
+  /// distinguishable from an unpacked gallery folder.
+  Widget archiveItemBuilder(BuildContext context, int index) {
+    LocalArchiveGallery archive = localGalleryService.path2ArchiveFile[state.currentPath]![index];
+
+    return GestureDetector(
+      onLongPressStart: (details) => _showArchiveBottomSheet(archive, context),
+      onSecondaryTapDown: (details) => _showArchiveBottomSheet(archive, context),
+      child: _buildArchive(archive, context).marginAll(5),
+    );
+  }
+
+  void _showArchiveBottomSheet(LocalArchiveGallery archive, BuildContext context) {
+    showEHContextMenu(
+      context,
+      actions: [
+        EHContextMenuAction(
+          text: 'delete'.tr,
+          color: UIConfig.alertColor(context),
+          onTap: () => logic.handleRemoveArchive(archive),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildArchive(LocalArchiveGallery archive, BuildContext context) {
+    return GestureDetector(
+      behavior: HitTestBehavior.opaque,
+      onTap: () => logic.goToArchiveReadPage(archive),
+      child: SizedBox(
+        height: UIConfig.downloadPageCardHeight,
+        child: ClipRRect(
+          borderRadius: BorderRadius.circular(15),
+          child: Row(
+            children: [
+              _buildArchiveCover(archive, context),
+              Expanded(child: _buildArchiveInfo(context, archive)),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildArchiveCover(LocalArchiveGallery archive, BuildContext context) {
+    final GalleryImage cover = archive.cover;
+
+    /// The cover is extracted asynchronously; show a placeholder until the
+    /// cached page file exists.
+    if (cover.path == null) {
+      return SizedBox(
+        width: UIConfig.downloadPageCoverWidth,
+        height: UIConfig.downloadPageCoverHeight,
+        child: Center(child: Icon(Icons.archive, size: 32, color: UIConfig.downloadPageCardTextColor(context))),
+      );
+    }
+
+    return EHImage(
+      galleryImage: cover,
+      containerWidth: UIConfig.downloadPageCoverWidth,
+      containerHeight: UIConfig.downloadPageCoverHeight,
+      fit: BoxFit.fitWidth,
+      maxBytes: 2 * 1024 * 1024,
+    );
+  }
+
+  Widget _buildArchiveInfo(BuildContext context, LocalArchiveGallery archive) {
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(archive.title, maxLines: 3, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: UIConfig.downloadPageCardTitleSize, height: 1.2)),
+        if (archive.error != null) Text(archive.error!, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 11, color: UIConfig.alertColor(context))),
+      ],
+    ).paddingOnly(left: 6, right: 10, top: 8, bottom: 5);
   }
 
   ActionPane _buildEndActionPane(BuildContext context, LocalGallery gallery) {
