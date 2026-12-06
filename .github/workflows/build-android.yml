@@ -1,0 +1,95 @@
+name: Build Android APK
+
+# Standalone Android-only build used for testing local changes in a fork.
+# The upstream `build_publish.yml` needs repository secrets (keystore, API
+# secrets) and builds every platform; this workflow generates a throwaway
+# keystore on the runner so it works in any fork with no setup.
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - 'feature/**'
+      - 'local-zip/**'
+
+concurrency:
+  group: android-apk-${{ github.ref_name }}
+  cancel-in-progress: true
+
+jobs:
+  build-apk:
+    runs-on: ubuntu-latest
+    env:
+      FLUTTER_VERSION: 3.44.8
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'zulu'
+          java-version: '17'
+          cache: gradle
+
+      # The upstream build.gradle requires android/key.properties to sign a
+      # release build. Generate an ephemeral keystore so the fork can build
+      # without depending on repository secrets.
+      - name: Generate ephemeral release keystore
+        run: |
+          keytool -genkeypair -v \
+            -keystore "$GITHUB_WORKSPACE/android/upload-keystore.jks" \
+            -storetype JKS \
+            -keyalg RSA -keysize 2048 -validity 10000 \
+            -alias upload \
+            -storepass android -keypass android \
+            -dname "CN=JHenTai Local Build, OU=Dev, O=Dev, L=Dev, ST=Dev, C=US"
+          cat > android/key.properties <<'EOF'
+          storePassword=android
+          keyPassword=android
+          keyAlias=upload
+          storeFile=upload-keystore.jks
+          EOF
+          echo "--- android/key.properties ---"
+          cat android/key.properties
+
+      - name: Setup Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          channel: 'stable'
+          cache: true
+
+      - name: Flutter version
+        run: flutter --version
+
+      - name: Flutter pub get
+        run: |
+          git config --global core.longpaths true
+          flutter pub get
+
+      # Runs the analyzer first so compile errors surface as readable output
+      # even when the subsequent APK build fails. Non-blocking on purpose.
+      - name: Flutter analyze (non-blocking)
+        continue-on-error: true
+        run: flutter analyze --no-fatal-infos --no-fatal-warnings
+
+      - name: Build release APK
+        run: |
+          flutter build apk -t lib/src/main.dart --release --split-per-abi
+
+      - name: Rename outputs
+        run: |
+          cd build/app/outputs/apk/release
+          ls -la
+          for f in *.apk; do
+            echo "built: $f ($(du -h "$f" | cut -f1))"
+          done
+
+      - name: Upload APK artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: jhentai-local-zip-apk
+          path: build/app/outputs/apk/release/*.apk
+          if-no-files-found: error
+          retention-days: 14
