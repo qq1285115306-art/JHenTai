@@ -35,10 +35,14 @@ jobs:
       # The upstream build.gradle requires android/key.properties to sign a
       # release build. Generate an ephemeral keystore so the fork can build
       # without depending on repository secrets.
+      #
+      # The keystore must live in `android/app/` because build.gradle resolves
+      # `storeFile` with `file(...)`, which is relative to the *app* module
+      # directory, not the android/ folder.
       - name: Generate ephemeral release keystore
         run: |
           keytool -genkeypair -v \
-            -keystore "$GITHUB_WORKSPACE/android/upload-keystore.jks" \
+            -keystore "$GITHUB_WORKSPACE/android/app/upload-keystore.jks" \
             -storetype JKS \
             -keyalg RSA -keysize 2048 -validity 10000 \
             -alias upload \
@@ -52,6 +56,8 @@ jobs:
           EOF
           echo "--- android/key.properties ---"
           cat android/key.properties
+          echo "--- keystore location check ---"
+          ls -la android/app/upload-keystore.jks
 
       - name: Setup Flutter
         uses: subosito/flutter-action@v2

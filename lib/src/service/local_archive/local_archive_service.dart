@@ -230,7 +230,7 @@ class LocalArchiveService {
       ext = '.jpg';
     }
     final String safeBase = base.replaceAll(RegExp(r'[<>:"/\\|?*\x00-\x1F]'), '_');
-    return '${index.toString().padLeft(5, '0')}_${safeBase}$ext';
+    return '${index.toString().padLeft(5, '0')}_$safeBase$ext';
   }
 }
 
