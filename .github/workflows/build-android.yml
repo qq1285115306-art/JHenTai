@@ -32,32 +32,39 @@ jobs:
           java-version: '17'
           cache: gradle
 
-      # The upstream build.gradle requires android/key.properties to sign a
-      # release build. Generate an ephemeral keystore so the fork can build
-      # without depending on repository secrets.
+      # Signing key is stored as a repository secret (base64 PKCS12) so every
+      # build keeps the SAME signature. That is what lets `adb install -r`
+      # upgrade in place instead of forcing an uninstall + data wipe.
       #
       # The keystore must live in `android/app/` because build.gradle resolves
       # `storeFile` with `file(...)`, which is relative to the *app* module
       # directory, not the android/ folder.
-      - name: Generate ephemeral release keystore
+      - name: Restore release keystore
+        env:
+          KEYSTORE_B64: ${{ secrets.JHENTAI_KEYSTORE_B64 }}
         run: |
-          keytool -genkeypair -v \
-            -keystore "$GITHUB_WORKSPACE/android/app/upload-keystore.jks" \
-            -storetype JKS \
-            -keyalg RSA -keysize 2048 -validity 10000 \
-            -alias upload \
-            -storepass android -keypass android \
-            -dname "CN=JHenTai Local Build, OU=Dev, O=Dev, L=Dev, ST=Dev, C=US"
+          if [ -z "$KEYSTORE_B64" ]; then
+            echo "::error::secret JHENTAI_KEYSTORE_B64 is missing or empty"
+            exit 1
+          fi
+          echo "$KEYSTORE_B64" | base64 -d > android/app/upload-keystore.p12
           cat > android/key.properties <<'EOF'
-          storePassword=android
-          keyPassword=android
+          storePassword=jhentai-local-zip
+          keyPassword=jhentai-local-zip
           keyAlias=upload
-          storeFile=upload-keystore.jks
+          storeFile=upload-keystore.p12
           EOF
-          echo "--- android/key.properties ---"
+          echo "--- key.properties ---"
           cat android/key.properties
-          echo "--- keystore location check ---"
-          ls -la android/app/upload-keystore.jks
+          echo "--- keystore ---"
+          ls -la android/app/upload-keystore.p12
+          # Prove the key is loadable and print its certificate fingerprint so
+          # consecutive builds can be compared for signature stability.
+          keytool -list -keystore android/app/upload-keystore.p12 \
+            -storepass jhentai-local-zip -storetype PKCS12 \
+            -alias upload -v 2>/dev/null | grep -E 'Alias|SHA256|Valid' || true
+          keytool -list -keystore android/app/upload-keystore.p12 \
+            -storepass jhentai-local-zip -storetype PKCS12 2>/dev/null | grep -E 'SHA-256|SHA256' || true
 
       - name: Setup Flutter
         uses: subosito/flutter-action@v2
@@ -84,13 +91,17 @@ jobs:
         run: |
           flutter build apk -t lib/src/main.dart --release --split-per-abi
 
-      - name: Rename outputs
+      - name: Rename outputs and verify signature
         run: |
           cd build/app/outputs/apk/release
           ls -la
           for f in *.apk; do
             echo "built: $f ($(du -h "$f" | cut -f1))"
           done
+
+          APKSIGNER=$(ls "$ANDROID_HOME"/build-tools/*/apksigner 2>/dev/null | tail -1)
+          echo "--- signing certificate (should be identical on every run) ---"
+          "$APKSIGNER" verify --print-certs app-arm64-v8a-release.apk | grep -Ei 'SHA-256|SHA-1|DN' || true
 
       - name: Upload APK artifacts
         uses: actions/upload-artifact@v4
